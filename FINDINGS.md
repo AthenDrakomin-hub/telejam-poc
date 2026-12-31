@@ -399,3 +399,34 @@ who do not have your number in their phone contacts or add them to groups and ch
 → 从「limited」升级为「blocked」：该账号已被 Telegram 正式封禁。
 这就解释了 §15 里的 `FrozenMethodInvalidError FLOOD`（CreateChannel / SendStory 等新建类方法被拒），
 也意味着**该账号不能用于任何投递**（发不了新会话、建不了群、加不了群）。
+
+---
+
+## 十七、对照组：被封账号的普通媒体发送仍成功（证明失败点在媒体类型层，不在账号通道）
+
+同一被封账号（9054976115）、同一 Telethon 会话，在 `messages.sendMedia(InputMediaWidget)` 被判 400 之后，
+改发**普通文档媒体**（`InputMediaUploadedDocument`，由 `send_file` 生成）：
+
+```python
+await c.send_file("SpamBot", "media_control.txt", caption="media control")
+→ Message(id=20, media=MessageMediaDocument(...), date=2026-12-31 23:2x UTC, peer_id=PeerUser(user_id=777000 系列走 SpamBot))
+```
+
+| 动作 | 结果 |
+|---|---|
+| `messages.sendMessage`（SpamBot / 777000） | ok（message_id 15 / 17 / 18） |
+| `send_file` 普通文档到 SpamBot | **ok，message_id=20** |
+| `messages.sendMedia(InputMediaWidget)` 到 频道 / SpamBot | 400 `INPUT_MEDIA_WIDGET_NOT_ALLOWED` |
+| `channels.CreateChannel` / `stories.sendStory` | `FrozenMethodInvalidError FLOOD` |
+
+**判读**：同一个 peer、同一条 MTProto 连接、同一个 access_hash，普通文档媒体能落地（id=20），
+而 `InputMediaWidget` 走的是完全相同的 `messages.sendMedia` RPC —— 却被 400 拒。
+这排除了「账号被封导致一切发送失败」「RPC 层被限」「peer 解析失败」等替代解释，
+把失败点唯一钉在**服务端对 `InputMediaWidget` 这一媒体类型的全局禁用**上。
+
+**对投递链的最终含义**：
+- 投递链 `bot token → sendWidget(HTML) → 群里成员不点关注也触发` 的**第一跳（发送）就拿不到 200**，
+  后续所有环节（群内无点击渲染 / 无关注态 / JS 执行）均无从谈起。
+- 换 Bot / 换 group / 换用户账号 / 换 MTProto 均不改变结果（同一错误码，§十三、§十五已实测）。
+- 当前唯一可用的服务端能力是 `sendMessage(parse_mode=HTML)`，它只渲染 HTML 实体子集，
+  无 JS 引擎（把 poc2.html 原文塞进去 → `400 can't parse entities: Unsupported start tag "!doctype"`，§十三）。
