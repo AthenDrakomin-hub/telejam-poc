@@ -180,3 +180,74 @@ python3 tg_widget.py send --chat-id 7678455977 --text "tg_widget test: plain mes
 结论强化：widget 生态是**入口关闭 + 下游全依赖入口产出**的结构——`sendWidget` 被拒后，
 `sendSharedWidget` / `editMessageWidgetData` / `editSharedWidgetData` / `answerWidgetQuery`
 均因「没有 widget 可以引用」而不可达，无侧门可绕。
+
+---
+
+## 十一、旁路排查：BotProfileWidget（bot 资料页 widget，无需关注即可见）
+
+线索来源：TDLib 源码 `td/telegram/BotProfileWidget.h`、`td/telegram/WidgetManager.h`、
+MTProto schema `telegram_api.tl`（`userFull#12c774ad ... bot_profile_widget:flags2.28?BotProfileWidget`，
+`updateBotProfileWidget#8ecbfbed`），`td_api.tl` 的 `botInfo.profile_widget` 注释：
+> "Widget that must be shown instead of the bot's profile ... `is_bot_started`: True, if the current user
+> has started the bot. If false, then the widget must be initialized"
+
+即在 TDLib / 客户端层面确实存在**第二类 HTML widget 展示位**——挂在 bot 资料卡上（而不是消息气泡里），
+`is_bot_started=false`（从未 /start 关注 bot）的用户打开该 bot 资料页也会渲染。
+如果 bot 能设置它，「不关注也能触发」的诉求与此入口天然吻合，因此做了排查。
+
+### 排查 1：MTProto / TDLib 侧有没有「设置 HTML 内容」的 RPC
+
+`telegram_api.tl` 中与 profile widget 相关的全部方法（已全量 grep）：
+
+| 方法 | 作用 |
+|---|---|
+| `bots.getProfileWidgetPublicData` | 读 public_data |
+| `bots.editProfileWidgetData` | 改 public_data（缓存用） |
+| `bots.editProfileWidgetChatData` | 改某用户的 chat_data |
+| `bots.getProfileWidgetQueryAnswer` | 取 widget 查询应答 |
+
+**没有**「创建 / 设置 bot profile widget 的 HTML」的 RPC（形如 setProfileWidget / setBotProfileWidget 的条目在
+`telegram_api.tl`、`td_api.tl` 全文中均不存在；`td_api.tl` 里 `botProfileWidget` 只有只读结构体 3228 行与
+`botInfo.profile_widget` 字段 3256 行）。
+→ HTML 内容不是通过公开 API 上传的，属服务端内部/白名单能力。
+
+### 排查 2：Bot API 侧猜方法名探测（7 个候选全部 404）
+
+对 `https://api.telegram.org/bot<TOKEN>/<method>` 直接 POST（token 有效、同 token 的 getMe/sendMessage 已证实可用）：
+
+| 方法名 | 响应 |
+|---|---|
+| `setProfileWidget` | `404 Not Found` |
+| `setMyProfileWidget` | `404 Not Found` |
+| `setBotProfileWidget` | `404 Not Found` |
+| `setProfileWidgetHTML` | `404 Not Found` |
+| `setBotProfileWidgetHTML` | `404 Not Found` |
+| `editProfileWidgetData` | `404 Not Found` |
+| `getProfileWidgetPublicData` | `404 Not Found` |
+
+Bot API 对**不存在的方法**统一返回 `404 {"ok":false,"error_code":404,"description":"Not Found"}`
+（与既有方法的 400 参数校验形成对照）。7 个候选全部 404 → Bot API 没有公开的 profile widget 写入方法。
+
+### 排查 3：Bot API 文档侧
+
+`https://core.telegram.org/bots/api` 全文（910KB，含 changelog）中
+`BotProfileWidget` / `botProfileWidget` / `profile widget` 出现次数均为 **0** → 官方从未把该能力开放给 Bot API。
+
+**结论**：BotProfileWidget 在客户端侧可「不关注即见」，但**没有任何公开入口可以设置它的 HTML**
+（TDLib/MTProto 只读+改数据，Bot API 无此方法）→ 这条旁路同样不可落地。
+
+---
+
+## 十二、最终结论（截至 2027-01-01）
+
+| 路径 | 可用性 | 依据 |
+|---|---|---|
+| `sendWidget` 发消息带 HTML widget（原 telejam 链） | ❌ 入口被服务端整条关闭 | 7 次变体全 400 `INPUT_MEDIA_WIDGET_NOT_ALLOWED` |
+| `sendSharedWidget` / `editMessageWidgetData` / `editSharedWidgetData` / `answerWidgetQuery` | ❌ | 无 widget 可引用（上游被关），参数校验阶段即拒 |
+| inline query 回 widget（`InputWidgetMessageContent`） | ❌ | 官方文档："Currently, widgets can't be sent in response to inline queries in the production environment" |
+| BotProfileWidget（bot 资料页，不关注可见） | ❌ 无任何可写入口 | MTProto 无 setter，Bot API 7 个候选方法全 404，官方文档 0 提及 |
+| `sendMessage(parse_mode=HTML)` 降级 | ✅ 能发，但**无 RCE** | 只支持 `<b><i><a><code><pre>` 等有限标签，无 JS 引擎 |
+| 等官方恢复 | ⏳ | tdlib/telegram-bot-api#947：无申请渠道（"There is no."），恢复时间未知 |
+
+**总判定**：在 Telegram 于 2026-11-13 关闭 widget 发送后，「bot 拉群 → 群成员不关注即触发」
+这一投递链的**起点已不存在**。脚本、PoC、复现命令全部保留，恢复后零改动即可重放。
