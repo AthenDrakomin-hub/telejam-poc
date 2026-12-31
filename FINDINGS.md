@@ -367,3 +367,13 @@ channels.CreateChannel(title=widget-probe-01, megagroup=True)
 | MTProto 建群 | `FrozenMethodInvalidError FLOOD`（该账号被冻结） |
 
 → 服务端把这个输入媒体类型在**所有发送路径**都关了，换账号/换协议不改变结果。
+
+### 6) 追加：Stories 路径也被冻结挡住
+
+```
+stories.sendStory(media=InputMediaWidget(poc2.html), privacy_rules=[AllowAll])
+→ FrozenMethodInvalidError FLOOD: "You tried to use a method that is not available for frozen accounts"
+```
+
+该账号被冻结后 `CreateChannel` / `SendStory` 这类新建类方法全部被 `FrozenMethodInvalidError` 拦下，
+只有既有会话的普通 `sendMessage` 还能用（见 §1 对照组）。
