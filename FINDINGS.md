@@ -277,3 +277,14 @@ Bot API 对**不存在的方法**统一返回 `404 {"ok":false,"error_code":404,
 
 补充：`getMe` 仍为 `can_read_all_group_messages: false`（@BotFather `/setprivacy` 未设为 Disable，
 bot 收不到群内非 /cmd、非 @bot 的普通消息；但本任务的投递方向是 bot→群，与隐私模式无关）。
+
+### 群内对照组：sendMessage 成功（证明 bot 在群内可发言、群权限正常）
+
+```
+POST /bot<TOKEN>/sendMessage  chat_id=-5441824093  text="tg_widget group control: sendMessage OK"
+→ {"ok":true,"result":{"message_id":4,"chat":{"id":-5441824093,"title":"漏洞测试","type":"group"}, ...}}
+```
+
+同一 chat_id、同一 token、同一时刻：`sendMessage` ok=true（message_id=4），`sendWidget` 400
+`INPUT_MEDIA_WIDGET_NOT_ALLOWED`。群内可发言、群权限 `can_send_other_messages=true`、
+bot 已在群 —— 唯一被拒的就是 `sendWidget` 这一个方法。**群内实测结论与私聊完全一致。**
