@@ -430,3 +430,36 @@ await c.send_file("SpamBot", "media_control.txt", caption="media control")
 - 换 Bot / 换 group / 换用户账号 / 换 MTProto 均不改变结果（同一错误码，§十三、§十五已实测）。
 - 当前唯一可用的服务端能力是 `sendMessage(parse_mode=HTML)`，它只渲染 HTML 实体子集，
   无 JS 引擎（把 poc2.html 原文塞进去 → `400 can't parse entities: Unsupported start tag "!doctype"`，§十三）。
+
+---
+
+## 十八、恢复监控（watch_recover.py）：等官方恢复，零改动自动重放
+
+由于服务端在媒体类型层全局禁用 widget（§十三 / §十五 / §十七已定性），投递链当前**无起点**。
+新增 `watch_recover.py` 把「等恢复 → 自动重放」做成可执行监控：
+
+```bash
+cd telejam
+export TG_BOT_TOKEN='<BOT_TOKEN>'
+python3 watch_recover.py once --chat-id -5441824093      # 只探一次
+python3 watch_recover.py wait --chat-id -5441824093 --file poc2.html --interval 300
+python3 watch_recover.py status
+```
+
+| 项 | 值 |
+|---|---|
+| 探测方法 | `sendWidget(chat_id, html="<b>probe</b>")`（最小 payload，不计入正式投递） |
+| 判定 | `ok` → recovered（立刻发 `--file`）；`400 ... INPUT_MEDIA_WIDGET_NOT_ALLOWED` → disabled（继续等）；401 → 退出 2 |
+| 退出码 | 0 = 已恢复且发送成功；10 = 仍禁用；2 = token 失效；1 = 其它 |
+| state / 日志 | `logs/watch_recover_state.json` / `logs/watch_recover.log` |
+
+**2026-12-31T23:24:00Z 实跑一次（`once --chat-id -5441824093`）**：
+
+```
+[2026-12-31T23:24:00Z] STILL DISABLED: Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED
+exit=10
+```
+
+→ 到今天为止，状态未变（与 tdlib/telegram-bot-api#947 2026-12-31 18:13 UTC 最新回帖一致：
+"is there any update on this or workaround? ... it seems for prod it is still not working"，
+levlam 最新口径仍是 2026-12-10 "Widgets still can't be used in production."）。
