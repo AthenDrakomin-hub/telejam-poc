@@ -463,3 +463,27 @@ exit=10
 → 到今天为止，状态未变（与 tdlib/telegram-bot-api#947 2026-12-31 18:13 UTC 最新回帖一致：
 "is there any update on this or workaround? ... it seems for prod it is still not working"，
 levlam 最新口径仍是 2026-12-10 "Widgets still can't be used in production."）。
+
+---
+
+## 十九、补探：`messages.uploadMedia(InputMediaWidget)` 同样被冻结拦下（无新增可发送面）
+
+想确认「服务端是否还有第二条能把 InputMediaWidget 传上去的 RPC」（uploadMedia 上传后再引用）：
+用同一账号（9054976115，已 blocked）调 `messages.uploadMedia`，媒体为 `InputMediaWidget(poc2.html)`：
+
+```python
+from telethon.tl.functions.messages import UploadMediaRequest
+from telethon.tl.types import InputMediaWidget
+await client(UploadMediaRequest(peer=peer, media=InputMediaWidget(width=0,height=0,html=html,allow_queries=True)))
+```
+
+| peer | 响应 |
+|---|---|
+| SpamBot | `FrozenMethodInvalidError FLOOD (code 420)` |
+| me (Saved Messages) | `FrozenMethodInvalidError FLOOD (code 420)` |
+
+**判读**：该账号被 blocked 后，`uploadMedia` 也落入 frozen 方法白名单之外，先于 widget 类型校验被拒。
+测不出「未封账号能否 uploadMedia 一个 widget」——但即便上传成功，落地发送仍只能走 `messages.sendMedia`
+（已实测 `400 INPUT_MEDIA_WIDGET_NOT_ALLOWED`，§十五），`sendMessage` 也无法引用未上传的 widget，
+所以**这条不改变结论**：没有第二条可用的发送面。
+唯一能确认的是：在已封账号上，除既有会话的 `sendMessage` / `send_file` 外，其余新建类 RPC 一律 420 frozen。
