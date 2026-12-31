@@ -515,3 +515,50 @@ await client(UploadMediaRequest(peer=peer, media=InputMediaWidget(width=0,height
 
 **新增记录（此处不留凭据明文，见本地 `gpass2/`）**：账号 16592468584 / 9111769078 / @zaixian6666 / 2FA 6688；logincode token `3557ca07-…-b348`。
 **清理**：新建的临时频道 wtest-ww1（5724967169）已 DeleteChannel；向 SpamBot 发了 /start 与 widget 尝试（未落地任何消息）。
+
+---
+
+## 二十一、Bot API 10.5 `setMySettings` 关闭 privacy mode（把链路的「取群 chat_id」环节打通）
+
+changelog 检查（2026-12-31 拉 https://core.telegram.org/bots/api-changelog）：
+- 最新版是 **Bot API 10.5**（Bot Settings 系列：`setMySettings` / `BotFullInfo` / `BotSettings` 之类），**没有任何 widget 相关改动**；
+  widget 仍只有 10.4（2026-11-09）那一节。
+- 10.4 一节里提到 `can_send_other_messages in ChatPermissions/ChatMemberRestricted now also allows sending widgets` —— 权限位已给，但服务端仍然拒发。
+
+### setMySettings 实测（10.5 新方法）
+
+```bash
+TOK='<BOT_TOKEN>'
+curl -sS "https://api.telegram.org/bot$TOK/getMe" | jq '.result|{can_read_all_group_messages,can_join_groups,supports_inline_queries}'
+# 之前: {"can_read_all_group_messages": false, "can_join_groups": true, "supports_inline_queries": false}
+
+curl -sS -X POST "https://api.telegram.org/bot$TOK/setMySettings" \
+  -H 'Content-Type: application/json' -d '{"can_read_all_group_messages": true}'
+# → {"ok":true,"result":true}
+
+curl -sS "https://api.telegram.org/bot$TOK/getMe"
+# → {"can_read_all_group_messages": true, "can_join_groups": true, "supports_inline_queries": false}
+```
+
+**效果确认**：`getUpdates` 现在能看到群 `-5441824093`「漏洞测试」里普通成员发的消息（`message_id=3`, `from.id=7678455977` @jinyang0818，无 @bot 提及；`chat.type=group`）。
+这就是「不关注机器人」链路里最前面那一环：**不用 /start，群里任何人说话，bot 的 getUpdates 就能拿到群 chat_id**
+（之前 privacy 开时 `can_read_all_group_messages=false`，普通群消息收不到）。
+
+### 同轮顺带确认
+
+| 调用 | 结果 |
+|---|---|
+| `getChat` -5441824093 | title「漏洞测试」，`type:group`，`can_send_messages:true`，`can_send_other_messages:true`（= 允许发 widget 的权限位为真） |
+| `getChatMemberCount` | **3** |
+| `createChatInviteLink` -5441824093 | **400 Bad Request: not enough rights to manage chat invite link** → bot 只是 member（非 admin），无法生成邀请链接；换账号进群需要你手动拉 |
+| `getChatMember` -5441824093 / 9111769078 | 400 `member not found`（新账号不在该群） |
+
+### 当前链路状态（逐环节）
+
+| 环节 | 状态 |
+|---|---|
+| 群里任意成员（不关注 bot）发言 → bot getUpdates 拿到群 chat_id | ✅ 已通（10.5 setMySettings 关 privacy + getUpdates 实测 message_id=3） |
+| bot 对群 chat_id 调 `sendWidget(html=poc2.html)` | ❌ **400 INPUT_MEDIA_WIDGET_NOT_ALLOWED**（服务端媒体类型层全局禁用） |
+| 群内客户端渲染 widget → QuickJS RCE | 无法到达（上一环已断） |
+
+→ **链现在只断在 `sendWidget` 这一个点**。一旦官方恢复，`watch_recover.py wait` 会自动重放。
