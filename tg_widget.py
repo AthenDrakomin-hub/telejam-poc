@@ -94,6 +94,11 @@ def err_hint(r):
         hints.append("getUpdates 被 webhook 占用：先 `python3 tg_widget.py hookinfo`，再 `drop-webhook` 备份删除后可恢复。")
     if "chat not found" in d:
         hints.append("chat_id 错，或 bot 不在该群/未与该用户会话过：先 `chats`/`watch` 拿真实 id。")
+    if "input_media_widget_not_allowed" in d:
+        hints.append("Telegram 服务端已全局关闭 widget 发送（自 2026-11-13 起，所有 bot / 所有 chat 一律 INPUT_MEDIA_WIDGET_NOT_ALLOWED，"
+                     "含私聊；官方 tdlib/telegram-bot-api#947 称 'Currently, it is impossible to enable widgets in production'，无申请渠道）。"
+                     "这不是 chat 类型或关注状态问题；降级只能 `--via message --parse-mode HTML`（纯文本，不执行 JS，无 RCE），"
+                     "或等官方恢复后原样重放本命令。")
     if "only to private chats" in d:
         hints.append("官方限制 sendWidget 仅私聊可用：改用 `--via message` 发 HTML 文本，或让目标用户先 /start 后发私聊 chat_id。")
     if "can't parse entities" in d or "unsupported start tag" in d:

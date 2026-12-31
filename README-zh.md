@@ -1,5 +1,13 @@
 # telejam 投递工具 · tg_widget.py 使用说明
 
+> **⚠️ 2027-01-01 实测现状（务必先看 `FINDINGS.md`）**
+> Telegram 已于 **2026-11-13** 在服务端全局关闭 widget 发送：所有 bot / 所有 chat（含私聊）一律
+> `400 Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED`。官方在 `tdlib/telegram-bot-api#947` 明确
+> "Currently, it is impossible to enable widgets in production"、"There is no."（无申请渠道）。
+> 因此本文档的 sendWidget 投递链**当前无法落地**，命令保留作恢复后原样重放。
+> 阻断点在 `sendWidget` 方法入口，与「bot 是否在群里」「用户是否关注」「群/私聊」无关。
+> 实测记录见 **`FINDINGS.md`**（7 次 sendWidget 全 400 + 官方口径时间线 + 对照组 sendMessage 成功）。
+
 基于 `https://github.com/bikini/telejam` 的 QuickJS RCE PoC（Telegram Desktop 7.4.2 等受影响版本），
 配套一个 **Telegram Bot HTML widget 投递脚本** —— 用 bot token 调 Bot API，拿 tgid（chat_id），
 把 `poc.html` / `poc2.html` 原样作为 `sendWidget` 的 `html` 参数发出去。
