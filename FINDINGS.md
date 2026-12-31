@@ -689,3 +689,20 @@ Photo Preformatted PullQuotation SectionHeading Slideshow Table Thinking Video V
 
 群 `-5441824093` 中本轮探针消息（4、5、6、7、8、9、10、11）逐一 `deleteMessage` → 全部 `{"ok":true,"result":true}`。
 `sendWidget` 禁用状态未变（I）。
+
+---
+
+## §二十四 官方 issue 复核（2026-12-31 18:13 UTC）：仍无人能发（2027-01-01）
+
+`GET https://api.github.com/repos/tdlib/telegram-bot-api/issues/947/comments?per_page=100` → http=200，23 条评论，最新 5 条：
+
+| 时间(UTC) | 用户 | 摘要 |
+|---|---|---|
+| 2026-12-10 03:34 | stnchk | 问私聊 HTML widget 是否有更新；widget 指南仍写 private chats supported |
+| 2026-12-10 10:44 | levlam（官方） | **"Widgets still can't be used in production."** |
+| 2026-12-10 18:50 | snikulkin-web | 请求恢复 |
+| 2026-12-26 07:29 | Arlandaren | 催促 |
+| **2026-12-31 18:13** | reflash | **问有没有 update / workaround；称在测试账号能拿到正常回复、生产环境仍不工作** |
+
+**判读**：截至 2026-12-31 18:13 UTC，官方未发布恢复公告，社区无人给出可用绕法；「测试账号能跑、生产不行」的对照与本文 §一 结论一致（服务端按环境全局禁用 `InputMediaWidget`）。
+→ 无新投递路径；`watch_recover.py`（pid 1095002，300s/轮）继续盯着，恢复即自动重放 `sendWidget`。
