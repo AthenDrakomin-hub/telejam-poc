@@ -166,6 +166,67 @@ def print_chats(chats):
 def cmd_me(args, token):
     jprint(api_call(token, "getMe", {}, args.api, args.proxy, 20))
 
+
+def cmd_init(args, token):
+    """一键自检: getMe -> webhook -> getUpdates/chats -> (有群) probe sendWidget -> 下一步提示"""
+    me = api_call(token, "getMe", {}, args.api, args.proxy, 20)
+    if not me.get("ok"):
+        print("[!] getMe 失败:", json.dumps(me, ensure_ascii=False)[:400])
+        for h in err_hint(me):
+            print("    ->", h)
+        return
+    r0 = me.get("result") or {}
+    print("[1] getMe OK  @%s  id=%s" % (r0.get("username"), r0.get("id")))
+
+    hi = api_call(token, "getWebhookInfo", {}, args.api, args.proxy, 20)
+    hres = hi.get("result") or {}
+    url = hres.get("url") or ""
+    print("[2] webhook: %s   pending_updates=%s" % (url or "(none)", hres.get("pending_update_count")))
+    if url:
+        if args.drop_webhook:
+            import json as _json
+            with open("webhook_backup.json", "w", encoding="utf-8") as f:
+                _json.dump({"url": url, "webhook_info": hi}, f, ensure_ascii=False, indent=2)
+            dw = api_call(token, "deleteWebhook", {"drop_pending_updates": "false"}, args.api, args.proxy, 20)
+            print("    [*] 备份到 webhook_backup.json -> deleteWebhook:", "OK" if dw.get("ok") else dw)
+        else:
+            print("    -> getUpdates 会被 409 挡住: 加 --drop-webhook 自动备份删除，或手动 drop-webhook")
+
+    r = api_call(token, "getUpdates", {"timeout": 0, "limit": 100}, args.api, args.proxy, 30)
+    if not r.get("ok"):
+        print("[3] getUpdates 失败:", json.dumps(r, ensure_ascii=False)[:500])
+        for h in err_hint(r):
+            print("    ->", h)
+        return
+    chats = extract_chats(r.get("result"))
+    print("[3] getUpdates: %d 个 chat" % len(chats))
+    print_chats(chats)
+
+    groups = {cid: c for cid, c in chats.items() if (c.get("type") in ("group", "supergroup"))}
+    if not groups:
+        print("\n[4] 还没看到群 chat：")
+        print("    ① 把 bot 拉进目标群（群名/群 id）；② @BotFather -> /setprivacy -> 该 bot -> Disable；")
+        print("    ③ 群里让人随便发一句话（或 @bot 一次），再跑: python3 tg_widget.py watch -s 120")
+        return
+    if args.file:
+        print("\n[4] probe sendWidget -> 群 chat（官方文档写 production 仅私聊，实测为准）")
+        html = read_html(args.file)
+        for cid in groups:
+            payload = {"chat_id": cid, "html": html}
+            if args.allow_queries:
+                payload["allow_queries"] = "true"
+            pr = api_call(token, "sendWidget", payload, args.api, args.proxy, 60)
+            print("    chat_id=%s -> ok=%s %s" % (cid, pr.get("ok"),
+                  ("" if pr.get("ok") else "err=%s %s" % (pr.get("error_code"), pr.get("description")))))
+            if not pr.get("ok"):
+                for h in err_hint(pr):
+                    print("        ->", h)
+            else:
+                print("        [+] 群聊 sendWidget 放行！message_id=%s" % ((pr.get("result") or {}).get("message_id")))
+    else:
+        print("\n[4] 下一步: python3 tg_widget.py probe --chat-id %s --file poc2.html" % list(groups)[0])
+        print("            然后: python3 tg_widget.py send  --chat-id %s --file poc2.html --via widget --allow-queries" % list(groups)[0])
+
 def cmd_chats(args, token):
     payload = {"timeout": 0, "limit": 100}
     if args.offset is not None:
@@ -421,6 +482,10 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("me", help="getMe")
+    s = sub.add_parser("init", help="一键自检: getMe -> webhook -> chats -> 有群就 probe sendWidget")
+    s.add_argument("--drop-webhook", action="store_true", help="有 webhook 时备份并自动删除")
+    s.add_argument("--file", default=None, help="有群时拿这个 html 去 probe sendWidget")
+    s.add_argument("--allow-queries", action="store_true")
     s = sub.add_parser("chats", help="getUpdates -> 列 chat_id / type / username")
     s.add_argument("--offset", type=int)
     s.add_argument("--json", action="store_true")
@@ -474,7 +539,7 @@ def main():
         return
     token = need_token(args)
     table = {
-        "me": cmd_me, "chats": cmd_chats, "watch": cmd_watch, "hookinfo": cmd_hookinfo,
+        "me": cmd_me, "init": cmd_init, "chats": cmd_chats, "watch": cmd_watch, "hookinfo": cmd_hookinfo,
         "drop-webhook": cmd_drop_webhook, "restore-webhook": cmd_restore_webhook,
         "getchat": cmd_getchat, "send": cmd_send, "probe": cmd_probe,
         "auto": cmd_auto,

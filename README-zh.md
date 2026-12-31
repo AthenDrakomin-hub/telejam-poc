@@ -31,6 +31,9 @@ bot 往**群 chat_id** 发 widget，群里的人看到即渲染，**无需关注
 cd telejam
 export TG_BOT_TOKEN='123456789:AA...'
 
+# 0) 一键自检：getMe -> webhook -> chats -> 有群就 probe sendWidget
+python3 tg_widget.py init --drop-webhook --file poc2.html
+
 # 1) 验证 token
 python3 tg_widget.py me
 
