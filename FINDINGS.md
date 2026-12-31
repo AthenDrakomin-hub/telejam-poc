@@ -644,3 +644,48 @@ of an inline query. **Currently, widgets can't be sent in response to inline que
 - `gpass2/tg2_inline_probe.py` —— 账号二发 inline query + bot 轮询 getUpdates 答 article（验证 inline 链路）
 - `gpass2/tg2_inline_widget.py` —— 同上，但 answerInlineQuery 带 `html` 的 input_message_content（读 400 的 JSON body）
 
+
+---
+
+## §二十三 旁证：Rich message（sendRichMessage）是另一个 HTML 渲染面，与 widget 无关（2027-01-01）
+
+### 23.1 为什么看它
+
+排查「还有没有别的 HTML 渲染面」时，Bot API 10.x 新增了 `sendRichMessage` / `sendRichMessageDraft` / `editEphemeralMessageText(rich_message=)`。
+类定义：`InputRichMessage { blocks, html, markdown, media, is_rtl }`（`html`/`markdown`/`blocks` 三选一）。
+`InputRichBlock*` 全部类型（25 个，实测文档清单）：
+
+```
+Anchor Animation Audio BlockQuotation Buttons Collage Details Divider Document
+ExpandableBlockQuotation Footer List ListItem Map MathematicalExpression Paragraph
+Photo Preformatted PullQuotation SectionHeading Slideshow Table Thinking Video VoiceNote
+```
+
+**列表里没有任何 widget 类型** —— rich block 是纯格式化结构，不含 QuickJS 沙箱（无 `allow_queries` / `widget_query` 语义）。
+
+### 23.2 实测（群 `-5441824093`，bot 8560429061）
+
+| # | 请求要点 | 实测结果 |
+|---|---|---|
+| A | `sendRichMessage` html=`<b>rich-probe-20270101</b> <code>x=1</code>` | `ok:true` message_id **6**，`rich_message.blocks=[{type:paragraph,…}]` |
+| B | html 里塞 `<tg-widget allow_queries="true">x</tg-widget> <b>probeA</b>` | `ok:true` message_id **7**，**tg-widget 标签被剥离**，blocks 只剩 `paragraph: "x " + bold(probeA)` |
+| C | html 里塞 `<tg-button-row><tg-button type="copy_text" text="probeB">btn</tg-button></tg-button-row>` | `ok:true` message_id **8**，`blocks=[{type:buttons, buttons:[{text:btn, copy_text:{text:probeB}}]}]` |
+| D | html 里 `<a href="javascript:alert(1)">jsl</a><a href="tg://user?id=9111769078">u</a>` | `ok:true` message_id **10**，**链接被剥离**，blocks 仅 `paragraph: "jsl u"` |
+| E | html 里 `<script>alert(1)</script><b>sc</b>` | `ok:true` message_id **11**，**script 被剥离**，blocks 仅 `bold(sc)` |
+| F | `editMessageWidgetData {chat_id, message_id:6, data:"{}"}`（未知字段 `data`） | `ok:true` —— **no-op**：该方法真实参数是 `public_data` / `chat_data`（0–1024B），未传有效字段 → 什么都不改 |
+| G | `editMessageWidgetData {chat_id, message_id:6, public_data:"probe-public"}` | **400 Bad Request: MESSAGE_ID_INVALID** |
+| H | `editMessageWidgetData {chat_id, message_id:9 (普通 text), public_data:"probe"}` | **400 Bad Request: MESSAGE_ID_INVALID** |
+| I | `sendWidget` 复测 | **400 INPUT_MEDIA_WIDGET_NOT_ALLOWED**（禁用未变） |
+| J | `getMessage`（Bot API） | **404 Not Found**（Bot API 无此方法；取消息只能走 getUpdates/webhook） |
+
+### 23.3 判读
+
+1. rich message 是**白名单标签的格式化渲染面** —— `<script>`、`javascript:` 链接、非白名单标签（`<tg-widget>`）在服务端解析阶段就被剥掉，没有脚本执行宿主。
+2. `InputRichBlock*` 25 个类型里无 widget 类型 → 与 telejam 的 QuickJS 沙箱（`allow_queries` / `widget_query` 回调 / `answerWidgetQuery`）**零交集**。
+3. `editMessageWidgetData` 对 rich message（6）与普通 text 消息（9）同样返回 `400 MESSAGE_ID_INVALID`，说明 rich message **不是** widget 消息，不提供 widget_query 通道（F 的 ok:true 只是未知字段引发的 no-op）。
+4. 结论：**rich message 不构成绕过 `InputMediaWidget` 禁用的第 8 条投递路径，也不提供新的 RCE 面**。它只是「Telegram 还有另一个 HTML 渲染面，但不含沙箱」的旁证，归档备查。
+
+### 23.4 清理
+
+群 `-5441824093` 中本轮探针消息（4、5、6、7、8、9、10、11）逐一 `deleteMessage` → 全部 `{"ok":true,"result":true}`。
+`sendWidget` 禁用状态未变（I）。
