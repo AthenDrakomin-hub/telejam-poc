@@ -161,3 +161,22 @@ python3 tg_widget.py send --chat-id 7678455977 --text "tg_widget test: plain mes
 - 该 bot token 已在对话/文档中明文出现过 → 建议测完后在 @BotFather 轮换（`/revoke` → 取新 token）。
 - 未对 bot 的 webhook 做任何修改（原为空），无需还原。
 - 未在目标侧写入任何持久化内容（sendWidget 全部被拒，无 widget 落地）。
+
+---
+
+## 十、补充实测：widget 相关方法全量探测（2027-01-01 追加）
+
+除 `sendWidget` 外，对 Bot API 10.4 引入的全部 widget 方法逐一发送请求（chat_id 仍为已证实可达的
+私聊 `7678455977`，token 有效、网络正常）：
+
+| 方法 | 请求体 | 响应 | 判读 |
+|---|---|---|---|
+| `sendWidget` | `chat_id=7678455977&html=<b>hi</b>` | `400 Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED` | 入口被服务端整条关闭（与 §四 一致） |
+| `sendSharedWidget` | `chat_id=7678455977&widget_id=testid123` | `400 Bad Request: invalid widget identifier specified` | 参数校验先于权限校验；因 `sendWidget` 被拒→不存在任何可用 `widget_id`，此路不通 |
+| `editMessageWidgetData` | `chat_id=7678455977&message_id=2&public_data=x` | `400 Bad Request: MESSAGE_ID_INVALID` | 无 widget 消息可编辑（message_id=2 是普通文本，非 widget） |
+| `answerWidgetQuery` | `widget_query_id=1&data=x` | `400 Bad Request: query is too old and response timeout expired or query ID is invalid` | 无 widget 存在 → 无 widget_query_id |
+| `editSharedWidgetData` | `widget_id=testid123&public_data=x` | `400 Bad Request: invalid widget identifier specified` | 同 sendSharedWidget，无有效 widget_id |
+
+结论强化：widget 生态是**入口关闭 + 下游全依赖入口产出**的结构——`sendWidget` 被拒后，
+`sendSharedWidget` / `editMessageWidgetData` / `editSharedWidgetData` / `answerWidgetQuery`
+均因「没有 widget 可以引用」而不可达，无侧门可绕。
