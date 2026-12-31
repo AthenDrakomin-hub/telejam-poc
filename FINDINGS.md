@@ -288,3 +288,18 @@ POST /bot<TOKEN>/sendMessage  chat_id=-5441824093  text="tg_widget group control
 同一 chat_id、同一 token、同一时刻：`sendMessage` ok=true（message_id=4），`sendWidget` 400
 `INPUT_MEDIA_WIDGET_NOT_ALLOWED`。群内可发言、群权限 `can_send_other_messages=true`、
 bot 已在群 —— 唯一被拒的就是 `sendWidget` 这一个方法。**群内实测结论与私聊完全一致。**
+
+---
+
+## 十四、群内「再发一次」复测（2027-01-01 追加）
+
+用户要求再发一次，同群同 token 现场重放并留证：
+
+| 请求 | 响应 |
+|---|---|
+| `sendWidget` chat_id=-5441824093 html=`poc2.html`（原样文件） | `{"ok":false,"error_code":400,"description":"Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED"}` |
+| `sendMessage` parse_mode=HTML text=`<b>tg_widget</b> <i>HTML</i> <code>parse_mode</code> ok` | `ok=true`, **message_id=5**，entities: bold(0,9) / italic / code —— 群里**能看到**，但只是文本 |
+| `sendMessage` parse_mode=HTML text=`poc2.html` 原文 | `400 can't parse entities: Unsupported start tag "!doctype" at byte offset 0` ← 降级通道也塞不进 PoC（`sendMessage` 只认 Telegram 那十几个标签，不认 `<!DOCTYPE html>`/`<script>`） |
+
+现场核对：`getChat -5441824093` ok；group 消息 message_id=4（纯文本）、5（HTML 文本）已落地在群「漏洞测试」内，
+**没有任何 widget 消息**。widget 通道依旧 400，非偶发、非参数、非群设置问题。
