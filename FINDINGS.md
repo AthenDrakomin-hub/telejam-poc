@@ -251,3 +251,29 @@ Bot API 对**不存在的方法**统一返回 `404 {"ok":false,"error_code":404,
 
 **总判定**：在 Telegram 于 2026-11-13 关闭 widget 发送后，「bot 拉群 → 群成员不关注即触发」
 这一投递链的**起点已不存在**。脚本、PoC、复现命令全部保留，恢复后零改动即可重放。
+
+---
+
+## 十三、群内实测（用户把 bot 拉群后，2027-01-01 追加）
+
+`@guantianguoji_bot` 已被拉入测试群，`getUpdates` 取到：
+
+```json
+{"chat_id": -5441824093, "type": "group", "title": "漏洞测试", "from_id": 7678455977}
+```
+
+`getChat -5441824093` → ok=true，`type: group`，`permissions.can_send_messages: true`，
+`can_send_other_messages: true`（群权限允许 bot 发 widget 类消息）。
+
+| 请求 | 响应 |
+|---|---|
+| `sendWidget` chat_id=-5441824093 html=`poc2.html`(4077B/zlib9 1513B) | `400 Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED` |
+| `sendWidget` chat_id=-5441824093 html=`poc.html`(10035B/zlib9 2868B) | `400 Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED` |
+| `probe --chat-id -5441824093 --file poc2.html`（先 getChat ok，再 sendWidget） | `400 Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED` |
+
+**群测结论**：群不是变量——`getChat` 成功、群权限 `can_send_other_messages=true`、bot 已在群内，
+`sendWidget` 仍一律 `INPUT_MEDIA_WIDGET_NOT_ALLOWED`。至此「私聊 + 群聊」「7 个字段变体」全部同码，
+彻底排除「chat 类型 / 群成员 / 关注状态」假设，确认是服务端方法级关停。
+
+补充：`getMe` 仍为 `can_read_all_group_messages: false`（@BotFather `/setprivacy` 未设为 Disable，
+bot 收不到群内非 /cmd、非 @bot 的普通消息；但本任务的投递方向是 bot→群，与隐私模式无关）。
