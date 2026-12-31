@@ -562,3 +562,85 @@ curl -sS "https://api.telegram.org/bot$TOK/getMe"
 | 群内客户端渲染 widget → QuickJS RCE | 无法到达（上一环已断） |
 
 → **链现在只断在 `sendWidget` 这一个点**。一旦官方恢复，`watch_recover.py wait` 会自动重放。
+
+---
+
+## 二十二、Bot API 10.5 `setMySettings` 开 inline 模式 + inline 路径（第 7 条投递路径）实测
+
+10.5 的 `setMySettings` 除了 privacy，还能程序化改 **inline mode** 与 **guest mode** —— 这是此前只能去 BotFather 手工开的开关。
+本次把它们都实测了一遍，确认「换投递路径」也无法绕开服务端的媒体类型禁用。
+
+### 22.1 `supports_inline_queries` —— 可程序化开启（成功）
+
+```bash
+TOK='<BOT_TOKEN>'
+curl -sS -X POST "https://api.telegram.org/bot$TOK/setMySettings" \
+  -H 'Content-Type: application/json' -d '{"supports_inline_queries": true}'
+# → {"ok":true,"result":true}
+
+curl -sS "https://api.telegram.org/bot$TOK/getMe"
+# → … "supports_inline_queries": true …  （此前为 false）
+```
+
+### 22.2 `supports_guest_queries` —— 被门禁挡住（需 Fragment 用户名）
+
+```bash
+curl -sS -X POST "https://api.telegram.org/bot$TOK/setMySettings" \
+  -H 'Content-Type: application/json' -d '{"supports_guest_queries": true}'
+# → {"ok":false,"error_code":400,"description":"Bad Request: BOT_GUESTCHAT_FRAGMENT_USERNAME_REQUIRED"}
+```
+
+`setMySettings` 的参数表里没有「guestchat 用户名」这一项，报错指向 bot 必须先在 Fragment 持有额外用户名（付费项），
+非自动化可取。**guest query 路径（bot 不在群里也能被召唤）不可达。**
+
+### 22.3 inline 链路本身是通的（article 实测走完一整圈）
+
+脚本 `gpass2/tg2_inline_probe.py`：账号二（9111769078，未封）发 `messages.getInlineBotResults`，
+同一进程轮询 Bot API `getUpdates` 收 `inline_query` 并 `answerInlineQuery(article)`。
+
+```
+[CLIENT] me: 9111769078 zaixian6666
+[CLIENT] bot input entity: InputPeerUser(user_id=8560429061, access_hash=-715996299510851910)
+[BOT] inline_query id= 2241262051438147716 from= 9111769078 query= 'probe' chat_type= private
+[BOT] answerInlineQuery(article): {"ok": true, "result": true}
+[CLIENT] getInlineBotResults -> BotResults(query_id=2241262051438147716, results=[BotInlineResult(id='1', type='article', …)], …)
+```
+
+→ **「群里任何人 @bot 打一行字 → bot 收到 inline_query → 回结果」这一环通**（inline 用法不需要关注 bot）。
+
+### 22.4 inline 结果里塞 widget —— 同码，第 7 条路径同断
+
+文档：`InputWidgetMessageContent`（`api_now.html`）——「Represents the content of a message with an HTML widget to be sent as the result
+of an inline query. **Currently, widgets can't be sent in response to inline queries in the production environment.**」
+字段：`html`(1–32768B，zlib9 ≤4096B) / `width` / `height` / `public_data` / `chat_data` / `caption` / `parse_mode` …
+
+实测（`gpass2/tg2_inline_widget.py`，`answerInlineQuery` 的 article 里放含 `html` 的 `input_message_content`）：
+
+```
+[BOT] inline_query id= 2241262051442075465 query= 'wtest'
+[BOT] answerInlineQuery(html) -> {"ok": false, "error_code": 400, "description": "Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED"}
+[CLIENT] getInlineBotResults -> BotResults(query_id=2241262051442075465, results=[], …)
+```
+
+**同一个错误码 `INPUT_MEDIA_WIDGET_NOT_ALLOWED`** —— inline 分支走的还是那层媒体类型禁用，没有例外。
+
+### 22.5 七条投递路径汇总
+
+| # | 路径 | 结果 |
+|---|---|---|
+| 1 | Bot API `sendWidget`（群 / 私聊） | 400 INPUT_MEDIA_WIDGET_NOT_ALLOWED |
+| 2 | Bot API `sendSharedWidget` / `editMessageWidgetData` / `editSharedWidgetData` / `answerWidgetQuery` | 400（无 widget 可引用） |
+| 3 | MTProto `messages.sendMedia(InputMediaWidget)`（账号一 已封） | 400 INPUT_MEDIA_WIDGET_NOT_ALLOWED |
+| 4 | MTProto `messages.sendMedia(InputMediaWidget)`（账号二 未封；群 / 私聊 / 新建频道） | 400 INPUT_MEDIA_WIDGET_NOT_ALLOWED |
+| 5 | MTProto `stories.sendStory(InputMediaWidget)` 4 变体 | 400 MEDIA_FILE_INVALID |
+| 6 | MTProto `messages.uploadMedia(InputMediaWidget)` | 420 FROZEN（已封号）/ 同族拒绝 |
+| 7 | **Bot API inline：`answerInlineQuery` 带 `InputWidgetMessageContent`** | **400 INPUT_MEDIA_WIDGET_NOT_ALLOWED** ← 本节新增 |
+
+**判定**：`supports_inline_queries` 能开、inline 链路能跑通，但 widget 内容在 inline 分支被同一层媒体类型校验拦掉。
+**「不关注机器人即可触发」的触发侧（群消息 / inline）全部打通，唯一的断点仍是服务端对 `InputMediaWidget` 的全局禁用**。
+
+### 22.6 本轮新增脚本（落盘）
+
+- `gpass2/tg2_inline_probe.py` —— 账号二发 inline query + bot 轮询 getUpdates 答 article（验证 inline 链路）
+- `gpass2/tg2_inline_widget.py` —— 同上，但 answerInlineQuery 带 `html` 的 input_message_content（读 400 的 JSON body）
+
