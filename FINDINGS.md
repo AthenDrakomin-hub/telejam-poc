@@ -377,3 +377,25 @@ stories.sendStory(media=InputMediaWidget(poc2.html), privacy_rules=[AllowAll])
 
 该账号被冻结后 `CreateChannel` / `SendStory` 这类新建类方法全部被 `FrozenMethodInvalidError` 拦下，
 只有既有会话的普通 `sendMessage` 还能用（见 §1 对照组）。
+
+---
+
+## 十六、账号状态定性：已被 Telegram 封禁（SpamBot /start 回执）
+
+用同账号向 `SpamBot` 发 `/start`（message_id=18，2026-12-31 23:22 UTC），SpamBot 回（message_id=19）：
+
+```
+Your account was blocked for violations of the Telegram Terms of Service
+based on user reports confirmed by our moderators.
+```
+
+历史对照（同对话，message_id=14，2026-12-31 04:58 UTC）：当时还是「limited」状态——
+
+```
+While the account is limited, you will not be able to send messages to people
+who do not have your number in their phone contacts or add them to groups and channels.
+```
+
+→ 从「limited」升级为「blocked」：该账号已被 Telegram 正式封禁。
+这就解释了 §15 里的 `FrozenMethodInvalidError FLOOD`（CreateChannel / SendStory 等新建类方法被拒），
+也意味着**该账号不能用于任何投递**（发不了新会话、建不了群、加不了群）。
