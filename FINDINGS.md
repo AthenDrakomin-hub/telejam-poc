@@ -303,3 +303,67 @@ bot 已在群 —— 唯一被拒的就是 `sendWidget` 这一个方法。**群�
 
 现场核对：`getChat -5441824093` ok；group 消息 message_id=4（纯文本）、5（HTML 文本）已落地在群「漏洞测试」内，
 **没有任何 widget 消息**。widget 通道依旧 400，非偶发、非参数、非群设置问题。
+
+---
+
+## 十五、MTProto 用户账号路线实测（2026-12-28 数据包，2027-01-01 执行）
+
+用户提供了一份 Telegram 账号资料包（`api.txt` / `Session+Json/*.session` / `Tdata` / `2FA.txt`）。
+用 Telethon 1.46.0 加载其 SQLite session（app_id=2040 / app_hash=`b18441a1…2e627`，tdesktop 系设备信息
+`MCP61PM-AM / Windows 8 / 3.4.3 x64`）实测：
+
+### 1) 登录态（ok）
+
+```
+is_user_authorized: True
+me: 9054976115  Pxpjmalm  Dvbowj   phone=+15858*****16
+dialogs(3): -1003919634037「宇峒 碳酸水（伊维菌素）」(Channel) / 178220800 SpamBot / 777000 Telegram
+```
+
+普通消息可发（对照组）：
+
+| 请求 | 结果 |
+|---|---|
+| `messages.sendMessage` → SpamBot(178220800) | ok，message_id=15 |
+| `messages.sendMessage` → 777000 | ok，message_id=17 |
+| `messages.sendMessage` → me（Saved Messages，`InputPeerUser`） | 失败 `PeerIdInvalidError`（self 对端形式问题，非账号问题） |
+
+### 2) 账号状态：被冻结
+
+```
+channels.CreateChannel(title=widget-probe-01, megagroup=True)
+→ FrozenMethodInvalidError: FLOOD "You tried to use a method that is not available for frozen accounts"
+```
+
+该账号是**冻结账号**：只允许在既有会话里发消息，不能用 `CreateChannel` 等新建类方法，
+也无法自建测试群。
+
+### 3) 发 InputMediaWidget → 服务端同样拒（与 Bot API 同一错误码）
+
+用 MTProto `messages.sendMedia`，media=`InputMediaWidget(width=0,height=0,html=poc2.html,allow_queries=True)`：
+
+| 目标 | 响应 |
+|---|---|
+| 频道 `-1003919634037` | `400 INPUT_MEDIA_WIDGET_NOT_ALLOWED` |
+| SpamBot（用户私聊） | `400 INPUT_MEDIA_WIDGET_NOT_ALLOWED` |
+| `messages.sendMultiMedia`（InputSingleMedia 包 InputMediaWidget） | `PeerIdInvalidError`（InputSingleMedia 对 channel peer 解析失败，未到 widget 校验） |
+
+**结论**：`INPUT_MEDIA_WIDGET_NOT_ALLOWED` 不只在 Bot API 层——**MTProto 用户账号走 `messages.sendMedia`
+带 `InputMediaWidget` 也是同一错误码**。服务端是在消息媒体类型那一层统一拒的。
+
+### 4) 账号不在目标群
+
+该账号 dialogs 里没有「漏洞测试」群（`-5441824093`，bot 已入群的那个），只有上面 3 个会话。
+即使把它拉进群，发送请求也会先撞上同一个 `INPUT_MEDIA_WIDGET_NOT_ALLOWED`（该账号—频道/私聊已实测同码）。
+
+### 5) 汇总
+
+| 通道 | 结果 |
+|---|---|
+| Bot API `sendWidget`（私聊/群/字段变体） | 400 `INPUT_MEDIA_WIDGET_NOT_ALLOWED` |
+| Bot API `sendSharedWidget` / `editMessageWidgetData` / `editSharedWidgetData` / `answerWidgetQuery` | 无 widget 可引用，不可达 |
+| Bot API `sendMessage(parse_mode=HTML)` | ok（纯文本 HTML，无 JS） |
+| MTProto 用户账号 `messages.sendMedia(InputMediaWidget)` | 400 `INPUT_MEDIA_WIDGET_NOT_ALLOWED`（频道 / 私聊都一样） |
+| MTProto 建群 | `FrozenMethodInvalidError FLOOD`（该账号被冻结） |
+
+→ 服务端把这个输入媒体类型在**所有发送路径**都关了，换账号/换协议不改变结果。
